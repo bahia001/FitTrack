@@ -1,0 +1,894 @@
+import { useState } from "react";
+
+const STORAGE_KEY = "fittrack_v7";
+
+function calcMeta(u) {
+  const w=parseFloat(u.peso),h=parseFloat(u.altura),a=parseInt(u.idade);
+  const tmb=u.sexo==="M"?88.36+13.4*w+4.8*h-5.7*a:447.6+9.2*w+3.1*h-4.3*a;
+  const f={sedentario:1.2,leve:1.375,moderado:1.55,intenso:1.725};
+  const tdee=Math.round(tmb*(f[u.atividade]||1.2));
+  if(u.objetivo==="perder")return tdee-500;
+  if(u.objetivo==="ganhar")return tdee+300;
+  return tdee;
+}
+function calcMacros(u){
+  const cal=calcMeta(u),w=parseFloat(u.peso);
+  const p=u.objetivo==="ganhar"?Math.round(w*2.2):u.objetivo==="perder"?Math.round(w*2):Math.round(w*1.8);
+  const g=u.objetivo==="ganhar"?Math.round(w*1):u.objetivo==="perder"?Math.round(w*0.8):Math.round(w*0.9);
+  const c=Math.max(50,Math.round((cal-p*4-g*9)/4));
+  return{p:Math.max(p,50),g:Math.max(g,30),c};
+}
+function calcAgua(u){return Math.round(parseFloat(u.peso)*35);}
+function today(){return new Date().toISOString().slice(0,10);}
+function uid(){return Math.random().toString(36).slice(2,9);}
+
+const G={
+  main:"linear-gradient(135deg,#6C63FF,#F97316)",green:"linear-gradient(135deg,#10B981,#34D399)",
+  red:"linear-gradient(135deg,#EF4444,#F97316)",blue:"linear-gradient(135deg,#3B82F6,#06B6D4)",
+  purple:"linear-gradient(135deg,#8B5CF6,#EC4899)",teal:"linear-gradient(135deg,#14B8A6,#6EE7B7)",
+  gold:"linear-gradient(135deg,#F59E0B,#FCD34D)",
+};
+const TIPO_IC={remedio:"💊",suplemento:"💪",vitamina:"🌟",outro:"🔵"};
+
+// ── Base de alimentos expandida (por 100g) ───────────────────────────────────
+const ALIMENTOS_DB=[
+  // Proteínas animais
+  {n:"Frango grelhado",cal:165,p:31,c:0,g:3.6},{n:"Frango cozido",cal:185,p:28,c:0,g:7},
+  {n:"Peito de frango",cal:110,p:23,c:0,g:1.2},{n:"Frango assado",cal:190,p:28,c:0,g:8},
+  {n:"Carne bovina patinho",cal:219,p:30,c:0,g:10},{n:"Carne moída",cal:250,p:26,c:0,g:15},
+  {n:"Picanha",cal:305,p:27,c:0,g:21},{n:"Filé mignon",cal:220,p:29,c:0,g:11},
+  {n:"Alcatra",cal:240,p:28,c:0,g:14},{n:"Costela bovina",cal:290,p:24,c:0,g:21},
+  {n:"Porco lombo",cal:180,p:29,c:0,g:6},{n:"Bacon",cal:541,p:37,c:1.4,g:42},
+  {n:"Presunto",cal:145,p:20,c:2,g:6},{n:"Peito de peru",cal:104,p:22,c:0,g:1.5},
+  {n:"Ovo cozido",cal:155,p:13,c:1,g:11},{n:"Ovo mexido",cal:149,p:10,c:1,g:11},
+  {n:"Ovo frito",cal:196,p:13,c:0.4,g:15},{n:"Clara de ovo",cal:52,p:11,c:0.7,g:0.2},
+  {n:"Salmão",cal:208,p:20,c:0,g:13},{n:"Atum lata",cal:116,p:25,c:0,g:1},
+  {n:"Tilápia",cal:96,p:20,c:0,g:2},{n:"Sardinha",cal:208,p:25,c:0,g:12},
+  {n:"Camarão",cal:99,p:24,c:0,g:0.3},{n:"Bacalhau",cal:111,p:25,c:0,g:0.5},
+  // Proteínas vegetais
+  {n:"Feijão cozido",cal:76,p:4.8,c:13,g:0.5},{n:"Feijão preto cozido",cal:77,p:4.5,c:14,g:0.5},
+  {n:"Lentilha cozida",cal:116,p:9,c:20,g:0.4},{n:"Grão de bico cozido",cal:164,p:9,c:27,g:2.6},
+  {n:"Tofu",cal:76,p:8,c:1.9,g:4.8},{n:"Edamame",cal:122,p:11,c:10,g:5},
+  {n:"Soja cozida",cal:173,p:17,c:10,g:9},{n:"Amendoim",cal:567,p:26,c:16,g:49},
+  // Laticínios
+  {n:"Leite integral",cal:61,p:3.2,c:4.8,g:3.3},{n:"Leite desnatado",cal:35,p:3.4,c:5,g:0.1},
+  {n:"Iogurte natural",cal:59,p:3.5,c:4.7,g:3.3},{n:"Iogurte grego",cal:133,p:5.7,c:3.6,g:10},
+  {n:"Queijo cottage",cal:98,p:11,c:3.4,g:4.3},{n:"Queijo mussarela",cal:280,p:28,c:2.2,g:17},
+  {n:"Queijo prato",cal:358,p:26,c:1.5,g:28},{n:"Queijo ricota",cal:174,p:11,c:3,g:13},
+  {n:"Requeijão",cal:230,p:8,c:4,g:20},{n:"Whey protein",cal:400,p:80,c:8,g:6},
+  // Carboidratos
+  {n:"Arroz branco cozido",cal:130,p:2.7,c:28,g:0.3},{n:"Arroz integral cozido",cal:111,p:2.6,c:23,g:0.9},
+  {n:"Macarrão cozido",cal:158,p:5.8,c:31,g:0.9},{n:"Macarrão integral cozido",cal:124,p:5,c:25,g:0.5},
+  {n:"Batata doce cozida",cal:86,p:1.6,c:20,g:0.1},{n:"Batata inglesa cozida",cal:87,p:1.9,c:20,g:0.1},
+  {n:"Batata frita",cal:312,p:3.4,c:41,g:15},{n:"Mandioca cozida",cal:125,p:0.6,c:30,g:0.3},
+  {n:"Aveia",cal:389,p:17,c:66,g:7},{n:"Aveia flocos",cal:394,p:14,c:67,g:7},
+  {n:"Granola",cal:471,p:10,c:64,g:20},{n:"Pão integral",cal:247,p:9,c:41,g:4},
+  {n:"Pão francês",cal:300,p:9,c:57,g:3},{n:"Pão de forma",cal:267,p:8,c:50,g:4},
+  {n:"Tapioca",cal:130,p:0.5,c:32,g:0},{n:"Cuscuz",cal:112,p:3.8,c:24,g:0.2},
+  {n:"Milho cozido",cal:86,p:3.2,c:19,g:1.2},{n:"Quinoa cozida",cal:120,p:4.4,c:22,g:1.9},
+  // Frutas
+  {n:"Banana",cal:89,p:1.1,c:23,g:0.3},{n:"Maçã",cal:52,p:0.3,c:14,g:0.2},
+  {n:"Laranja",cal:47,p:0.9,c:12,g:0.1},{n:"Morango",cal:32,p:0.7,c:7.7,g:0.3},
+  {n:"Manga",cal:60,p:0.8,c:15,g:0.4},{n:"Uva",cal:69,p:0.7,c:18,g:0.2},
+  {n:"Abacate",cal:160,p:2,c:9,g:15},{n:"Mamão",cal:43,p:0.5,c:11,g:0.3},
+  {n:"Melancia",cal:30,p:0.6,c:7.6,g:0.2},{n:"Melão",cal:34,p:0.8,c:8,g:0.2},
+  {n:"Abacaxi",cal:50,p:0.5,c:13,g:0.1},{n:"Pera",cal:57,p:0.4,c:15,g:0.1},
+  {n:"Pêssego",cal:39,p:0.9,c:10,g:0.3},{n:"Kiwi",cal:61,p:1.1,c:15,g:0.5},
+  {n:"Framboesa",cal:52,p:1.2,c:12,g:0.7},{n:"Blueberry",cal:57,p:0.7,c:14,g:0.3},
+  // Vegetais
+  {n:"Brócolis cozido",cal:35,p:2.4,c:7,g:0.4},{n:"Espinafre",cal:23,p:2.9,c:3.6,g:0.4},
+  {n:"Cenoura",cal:41,p:0.9,c:10,g:0.2},{n:"Alface",cal:15,p:1.4,c:2.9,g:0.2},
+  {n:"Tomate",cal:18,p:0.9,c:3.9,g:0.2},{n:"Pepino",cal:16,p:0.7,c:3.6,g:0.1},
+  {n:"Abobrinha",cal:17,p:1.2,c:3.1,g:0.3},{n:"Berinjela",cal:25,p:1,c:6,g:0.2},
+  {n:"Couve",cal:49,p:4.3,c:9,g:0.9},{n:"Repolho",cal:25,p:1.3,c:5.8,g:0.1},
+  {n:"Beterraba",cal:43,p:1.6,c:10,g:0.2},{n:"Cebola",cal:40,p:1.1,c:9.3,g:0.1},
+  {n:"Alho",cal:149,p:6.4,c:33,g:0.5},{n:"Cogumelo",cal:22,p:3.1,c:3.3,g:0.3},
+  // Gorduras e outros
+  {n:"Azeite",cal:884,p:0,c:0,g:100},{n:"Manteiga",cal:717,p:0.9,c:0.1,g:81},
+  {n:"Castanha de caju",cal:553,p:18,c:30,g:44},{n:"Castanha do pará",cal:656,p:14,c:12,g:66},
+  {n:"Nozes",cal:654,p:15,c:14,g:65},{n:"Amêndoas",cal:579,p:21,c:22,g:50},
+  {n:"Mel",cal:304,p:0.3,c:82,g:0},{n:"Açúcar",cal:387,p:0,c:100,g:0},
+  {n:"Chocolate 70%",cal:604,p:7,c:46,g:43},{n:"Azeite de coco",cal:892,p:0,c:0,g:100},
+];
+
+function buscarAlimento(nome){
+  if(!nome||nome.length<3)return null;
+  const q=nome.toLowerCase();
+  return ALIMENTOS_DB.find(a=>a.n.toLowerCase().includes(q))||null;
+}
+
+// ── Templates de treino ──────────────────────────────────────────────────────
+function gerarFichaTreino(q,user){
+  const nivel=q.nivel,objetivo=q.objetivo,dias=parseInt(q.dias),equip=q.equipamentos;
+  const temAcademia=equip==="academia"||equip==="academia_completa";
+  const temHalteres=equip==="casa_halteres"||temAcademia;
+
+  const exerciciosPorGrupo={
+    Peito: temAcademia
+      ?[{nome:"Supino Reto com Barra",series:nivel==="iniciante"?3:4,reps:nivel==="avancado"?"6-10":"8-12",carga:"carga moderada-alta",descanso:"90s",dica:"Desça a barra até o peito controladamente"},
+        {nome:"Supino Inclinado com Halteres",series:3,reps:"10-12",carga:"carga moderada",descanso:"75s",dica:"Foco na parte superior do peito"},
+        {nome:"Crucifixo na Polia",series:3,reps:"12-15",carga:"leve-moderada",descanso:"60s",dica:"Mantenha leve flexão nos cotovelos"}]
+      :[{nome:"Flexão de Braço",series:3,reps:"10-15",carga:"peso corporal",descanso:"60s",dica:"Mantenha o corpo reto"},
+        {nome:"Flexão Inclinada",series:3,reps:"12-15",carga:"peso corporal",descanso:"60s",dica:"Foco na parte superior"}],
+    Costas: temAcademia
+      ?[{nome:"Puxada Frente na Polia",series:4,reps:"8-12",carga:"carga moderada-alta",descanso:"90s",dica:"Puxe até o queixo, contraia as escápulas"},
+        {nome:"Remada Curvada com Barra",series:4,reps:"8-12",carga:"carga moderada",descanso:"90s",dica:"Mantenha as costas neutras"},
+        {nome:"Remada Unilateral",series:3,reps:"10-12",carga:"carga moderada",descanso:"75s",dica:"Cotovelo próximo ao corpo"}]
+      :[{nome:"Remada com Haltere",series:3,reps:"10-12",carga:"halteres",descanso:"75s",dica:"Apoie joelho no banco"},
+        {nome:"Superman",series:3,reps:"15",carga:"peso corporal",descanso:"45s",dica:"Contraia glúteos no topo"}],
+    Ombros: temAcademia
+      ?[{nome:"Desenvolvimento com Halteres",series:4,reps:"8-12",carga:"carga moderada",descanso:"90s",dica:"Não trave os cotovelos no topo"},
+        {nome:"Elevação Lateral",series:3,reps:"12-15",carga:"leve",descanso:"60s",dica:"Leve flexão nos cotovelos"},
+        {nome:"Elevação Frontal",series:3,reps:"12",carga:"leve-moderada",descanso:"60s",dica:"Controle a descida"}]
+      :[{nome:"Desenvolvimento com Halteres",series:3,reps:"10-12",carga:"halteres",descanso:"75s",dica:"Core ativado"},
+        {nome:"Elevação Lateral",series:3,reps:"12-15",carga:"halteres leves",descanso:"60s",dica:"Não balance o corpo"}],
+    Bíceps: temAcademia
+      ?[{nome:"Rosca Direta com Barra",series:3,reps:"10-12",carga:"carga moderada",descanso:"75s",dica:"Não use impulso do tronco"},
+        {nome:"Rosca Alternada com Halteres",series:3,reps:"10-12",carga:"carga moderada",descanso:"60s",dica:"Supinação completa"},
+        {nome:"Rosca Concentrada",series:3,reps:"12-15",carga:"leve-moderada",descanso:"60s",dica:"Isolamento total do bíceps"}]
+      :[{nome:"Rosca com Halteres",series:3,reps:"12",carga:"halteres",descanso:"60s",dica:"Controle o movimento"},
+        {nome:"Rosca Inversa",series:3,reps:"12",carga:"halteres",descanso:"60s",dica:"Fortalece o braquial"}],
+    Tríceps: temAcademia
+      ?[{nome:"Tríceps Pulley",series:4,reps:"10-12",carga:"carga moderada",descanso:"75s",dica:"Cotovelos fixos ao lado do corpo"},
+        {nome:"Tríceps Testa",series:3,reps:"10-12",carga:"carga moderada",descanso:"75s",dica:"Não abra os cotovelos"},
+        {nome:"Mergulho no Banco",series:3,reps:"12-15",carga:"peso corporal",descanso:"60s",dica:"Desça até 90 graus"}]
+      :[{nome:"Mergulho no Banco",series:3,reps:"12-15",carga:"peso corporal",descanso:"60s",dica:"Desça controlado"},
+        {nome:"Extensão com Haltere",series:3,reps:"12",carga:"haltere",descanso:"60s",dica:"Cotovelos apontados para cima"}],
+    Pernas: temAcademia
+      ?[{nome:"Agachamento Livre",series:4,reps:nivel==="avancado"?"5-8":"8-12",carga:"carga moderada-alta",descanso:"120s",dica:"Joelhos na linha dos pés, desça abaixo de 90°"},
+        {nome:"Leg Press 45°",series:4,reps:"10-12",carga:"carga alta",descanso:"90s",dica:"Não trave os joelhos no topo"},
+        {nome:"Cadeira Extensora",series:3,reps:"12-15",carga:"carga moderada",descanso:"75s",dica:"Controle a descida"},
+        {nome:"Mesa Flexora",series:3,reps:"12-15",carga:"carga moderada",descanso:"75s",dica:"Contraia o isquiotibial"}]
+      :[{nome:"Agachamento Livre",series:4,reps:"12-15",carga:"peso corporal",descanso:"60s",dica:"Joelhos alinhados"},
+        {nome:"Agachamento Búlgaro",series:3,reps:"10",carga:"halteres",descanso:"75s",dica:"Apoie o pé traseiro"},
+        {nome:"Stiff com Halteres",series:3,reps:"12",carga:"halteres",descanso:"60s",dica:"Mantenha as costas neutras"}],
+    Glúteos: temAcademia
+      ?[{nome:"Agachamento Sumo",series:4,reps:"10-12",carga:"carga moderada",descanso:"90s",dica:"Pés apontados para fora"},
+        {nome:"Elevação Pélvica com Barra",series:4,reps:"12-15",carga:"carga moderada-alta",descanso:"75s",dica:"Contraia no topo"},
+        {nome:"Cadeira Abdutora",series:3,reps:"15-20",carga:"carga moderada",descanso:"60s",dica:"Lento na descida"}]
+      :[{nome:"Elevação Pélvica",series:4,reps:"15",carga:"peso corporal",descanso:"60s",dica:"Pausa de 1s no topo"},
+        {nome:"Agachamento Sumo",series:3,reps:"15",carga:"peso corporal",descanso:"60s",dica:"Pés abertos"},
+        {nome:"Kick Back",series:3,reps:"15",carga:"peso corporal",descanso:"45s",dica:"Contraia o glúteo"}],
+    Abdômen:[
+      {nome:"Prancha",series:3,reps:"30-60s",carga:"peso corporal",descanso:"45s",dica:"Core sempre ativado"},
+      {nome:"Crunch",series:3,reps:"15-20",carga:"peso corporal",descanso:"45s",dica:"Não puxe o pescoço"},
+      {nome:"Abdominal Bicicleta",series:3,reps:"20",carga:"peso corporal",descanso:"45s",dica:"Controle a rotação"},
+      {nome:"Leg Raise",series:3,reps:"12-15",carga:"peso corporal",descanso:"45s",dica:"Não arqueie as costas"}],
+    Cardio:[
+      {nome:"Esteira",series:1,reps:"20-30 min",carga:"moderado",descanso:"-",dica:"Zona aeróbica 60-70% FCmáx"},
+      {nome:"Bicicleta ergométrica",series:1,reps:"25 min",carga:"moderado",descanso:"-",dica:"Cadência constante"},
+      {nome:"HIIT na esteira",series:8,reps:"30s sprint / 30s descanso",carga:"alta intensidade",descanso:"30s",dica:"Alterne velocidade máxima e caminhada"}],
+    "Full Body":[
+      {nome:"Agachamento",series:3,reps:"12",carga:"peso corporal",descanso:"60s",dica:"Profundidade total"},
+      {nome:"Flexão de Braço",series:3,reps:"10-12",carga:"peso corporal",descanso:"60s",dica:"Corpo reto"},
+      {nome:"Remada com Halteres",series:3,reps:"12",carga:"halteres",descanso:"60s",dica:"Escápulas contraídas"},
+      {nome:"Afundo",series:3,reps:"10 cada",carga:"peso corporal",descanso:"60s",dica:"Joelho não ultrapassa o pé"},
+      {nome:"Desenvolvimento",series:3,reps:"12",carga:"halteres",descanso:"60s",dica:"Core ativado"}],
+  };
+
+  const divisoes={
+    2:{ganhar:[["Full Body"],["Full Body"]],perder:[["Full Body","Cardio"],["Full Body","Cardio"]],manter:[["Full Body"],["Full Body"]],condicionamento:[["Full Body","Cardio"],["Cardio","Abdômen"]]},
+    3:{ganhar:[["Peito","Tríceps","Ombros"],["Costas","Bíceps"],["Pernas","Glúteos"]],perder:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas","Cardio"]],manter:[["Peito","Ombros"],["Costas","Bíceps"],["Pernas","Abdômen"]],condicionamento:[["Full Body"],["Cardio"],["Full Body"]]},
+    4:{ganhar:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas","Glúteos"],["Ombros","Abdômen"]],perder:[["Peito","Tríceps"],["Pernas","Cardio"],["Costas","Bíceps"],["Ombros","Cardio"]],manter:[["Peito","Ombros"],["Costas","Bíceps"],["Pernas"],["Cardio","Abdômen"]],condicionamento:[["Full Body"],["Cardio"],["Full Body"],["Cardio"]]},
+    5:{ganhar:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas","Glúteos"],["Ombros"],["Abdômen","Cardio"]],perder:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas"],["Ombros","Cardio"],["Glúteos","Abdômen"]],manter:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas","Glúteos"],["Ombros"],["Cardio","Abdômen"]],condicionamento:[["Full Body"],["Cardio"],["Full Body"],["Cardio"],["Abdômen"]]},
+    6:{ganhar:[["Peito"],["Costas"],["Pernas"],["Ombros"],["Bíceps","Tríceps"],["Glúteos","Abdômen"]],perder:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas"],["Ombros","Cardio"],["Glúteos"],["Cardio","Abdômen"]],manter:[["Peito","Tríceps"],["Costas","Bíceps"],["Pernas"],["Ombros"],["Glúteos","Abdômen"],["Cardio"]],condicionamento:[["Full Body"],["Cardio"],["Full Body"],["Cardio"],["Full Body"],["Cardio"]]},
+  };
+
+  const diasSemana=["Segunda","Terça","Quarta","Quinta","Sexta","Sábado","Domingo"];
+  const divisao=(divisoes[dias]||divisoes[4])[objetivo]||divisoes[4].manter;
+  const objLabel={ganhar:"Hipertrofia",perder:"Emagrecimento",manter:"Manutenção / Definição",condicionamento:"Condicionamento"};
+  const nomes=["A","B","C","D","E","F"];
+
+  const diasMontados=divisao.map((grupos,i)=>({
+    id:uid(),
+    dia:diasSemana[i],
+    grupos,
+    exercicios:grupos.flatMap(g=>(exerciciosPorGrupo[g]||[]).map(e=>({...e,id:uid(),series:String(e.series),tipo:"musculacao",rpe:"7",calorias:""})))
+  }));
+
+  const nomesRestricoes=q.restricoes&&q.restricoes.trim()!==""?" (adaptada para: "+q.restricoes+")":"";
+  return{
+    id:uid(),nome:`Treino ${nomes[dias-2]||""} — ${objLabel[objetivo]} (${nivel})${nomesRestricoes}`,
+    criadaEm:today(),geradaPorIA:true,
+    info:{...q,descricao:`Programa de ${dias} dias/semana focado em ${objLabel[objetivo].toLowerCase()} para nível ${nivel}`,dicas:[
+      nivel==="iniciante"?"Foque na técnica antes de aumentar a carga":"Progrida a carga semanalmente (sobrecarga progressiva)",
+      "Descanse 7-9h por noite para maximizar a recuperação muscular",
+      "Hidrate-se bem: beba "+calcAgua(user)+"ml de água por dia",
+      objetivo==="ganhar"?"Consuma proteína em todas as refeições para otimizar síntese muscular":"Mantenha déficit calórico consistente para melhores resultados",
+      "Aqueça 5-10 minutos antes de cada sessão"
+    ]},
+    dias:diasMontados
+  };
+}
+
+// ── Templates de dieta ───────────────────────────────────────────────────────
+function gerarFichaDieta(q,user){
+  const meta=calcMeta(user),macros=calcMacros(user),agua=calcAgua(user);
+  const nRef=parseInt(q.refeicoes)||5;
+  const objetivo=q.objetivo;
+  const vegano=user.alimentacao==="vegano",vegetariano=user.alimentacao==="vegetariano";
+
+  const prot=vegano?["Tofu grelhado","Grão de bico cozido","Lentilha cozida","Edamame","Soja cozida"]:
+             vegetariano?["Ovo cozido","Queijo cottage","Iogurte grego","Tofu grelhado","Grão de bico cozido"]:
+             ["Frango grelhado","Atum lata","Ovo cozido","Peito de frango","Salmão","Carne bovina patinho"];
+  const carbSrc=["Arroz integral cozido","Batata doce cozida","Aveia","Macarrão integral cozido","Quinoa cozida","Mandioca cozida"];
+  const gordSrc=vegano?["Abacate","Amendoim","Azeite","Castanha de caju"]:["Abacate","Azeite","Amendoim","Castanha de caju"];
+  const frutas=["Banana","Maçã","Morango","Manga","Laranja","Kiwi"];
+  const vegs=["Brócolis cozido","Espinafre","Cenoura","Tomate","Abobrinha","Couve"];
+
+  function getDB(nome){return ALIMENTOS_DB.find(a=>a.n===nome)||{n:nome,cal:100,p:5,c:15,g:2};}
+  function makeAlim(nome,porcao){const db=getDB(nome),f=porcao/100;return{id:uid(),alimento:db.n,porcao:porcao+"g",calorias:Math.round(db.cal*f),proteina:parseFloat((db.p*f).toFixed(1)),carbo:parseFloat((db.c*f).toFixed(1)),gordo:parseFloat((db.g*f).toFixed(1))};}
+
+  const modelosRefeicoes=[
+    {nome:"Café da manhã",horario:q.horarioAcordar||"07:00",observacao:"Primeira refeição do dia, priorize proteínas e carboidratos complexos",
+     alimentos:objetivo==="ganhar"
+       ?[makeAlim("Aveia",80),makeAlim("Banana",120),makeAlim(vegano?"Amendoim":"Ovo cozido",vegano?30:100),makeAlim(vegano?"Leite desnatado":"Leite integral",200)]
+       :[makeAlim("Aveia",50),makeAlim("Morango",100),makeAlim(vegano?"Tofu grelhado":"Clara de ovo",vegano?100:120)]},
+    {nome:"Lanche da manhã",horario:"10:00",observacao:"Lanche leve para manter energia e evitar catabolismo",
+     alimentos:[makeAlim(frutas[Math.floor(Math.random()*3)],150),makeAlim(vegano?"Amendoim":"Iogurte grego",vegano?30:150)]},
+    {nome:"Pré-treino",horario:q.horarioTreino?String(parseInt(q.horarioTreino.split(":")[0])-1).padStart(2,"0")+":00":"17:00",observacao:"Consuma 45-60 min antes do treino para melhor desempenho",
+     alimentos:[makeAlim(carbSrc[0],100),makeAlim(prot[0],120),makeAlim(vegs[0],80)]},
+    {nome:"Almoço",horario:"12:30",observacao:"Refeição principal, inclua todos os macronutrientes",
+     alimentos:[makeAlim(carbSrc[1],150),makeAlim(prot[1]||prot[0],150),makeAlim(vegs[1],100),makeAlim(vegs[2],80)]},
+    {nome:"Lanche da tarde",horario:"15:30",observacao:"Mantenha o metabolismo ativo entre refeições",
+     alimentos:[makeAlim(frutas[1],100),makeAlim(gordSrc[0],50)]},
+    {nome:"Pós-treino",horario:q.horarioTreino||"19:00",observacao:"Janela anabólica: priorize proteínas de rápida absorção",
+     alimentos:[makeAlim(prot[0],150),makeAlim(carbSrc[2]||carbSrc[0],60),makeAlim(vegs[0],80)]},
+    {nome:"Jantar",horario:"20:00",observacao:"Refeição leve, priorize proteínas e vegetais",
+     alimentos:[makeAlim(prot[2]||prot[0],150),makeAlim(vegs[3],100),makeAlim(vegs[4],80)]},
+    {nome:"Ceia",horario:"22:00",observacao:"Proteína de digestão lenta para recuperação noturna",
+     alimentos:[makeAlim(vegano?"Grão de bico cozido":"Iogurte grego",200)]},
+  ];
+
+  // seleciona as refeições baseado na quantidade
+  let selecionadas=[];
+  if(nRef<=3)selecionadas=[modelosRefeicoes[0],modelosRefeicoes[3],modelosRefeicoes[6]];
+  else if(nRef===4)selecionadas=[modelosRefeicoes[0],modelosRefeicoes[3],modelosRefeicoes[5],modelosRefeicoes[6]];
+  else if(nRef===5)selecionadas=[modelosRefeicoes[0],modelosRefeicoes[1],modelosRefeicoes[3],modelosRefeicoes[5],modelosRefeicoes[6]];
+  else if(nRef===6)selecionadas=[modelosRefeicoes[0],modelosRefeicoes[1],modelosRefeicoes[3],modelosRefeicoes[4],modelosRefeicoes[5],modelosRefeicoes[6]];
+  else selecionadas=modelosRefeicoes.slice(0,nRef);
+
+  const objLabel={perder:"Emagrecimento",ganhar:"Ganho de Massa",manter:"Manutenção",condicionamento:"Performance"};
+  return{
+    id:uid(),nome:`Dieta de ${objLabel[objetivo]} — ${user.nome}`,
+    criadaEm:today(),geradaPorIA:true,
+    info:{metaCalorica:String(meta),metaProteina:String(macros.p),metaCarbo:String(macros.c),metaGordura:String(macros.g),metaAgua:String(agua),restricoes:q.restricoes||[],suplementos:q.suplementos||"",
+      observacoes:`Plano de ${objLabel[objetivo].toLowerCase()} com ${nRef} refeições diárias`,
+      dicas:[`Meta calórica: ${meta} kcal/dia`,`Proteína: ${macros.p}g | Carboidratos: ${macros.c}g | Gorduras: ${macros.g}g`,`Hidratação: ${agua}ml de água/dia`,objetivo==="ganhar"?"Coma a cada 3-4h para manter síntese proteica":"Evite açúcares simples e alimentos ultraprocessados","Prepare suas refeições com antecedência (meal prep)"]},
+    refeicoes:selecionadas.map(r=>({...r,id:uid()}))
+  };
+}
+
+// ── UI Base ───────────────────────────────────────────────────────────────────
+function Card({children,style,onClick}){return <div onClick={onClick} style={{background:"#1E1E2E",borderRadius:16,padding:18,marginBottom:14,cursor:onClick?"pointer":"default",...style}}>{children}</div>;}
+function Btn({children,onClick,grad,style,sm,disabled}){return <button onClick={onClick} disabled={disabled} style={{background:disabled?"#444":(grad||G.main),border:"none",borderRadius:sm?8:12,color:"#fff",fontWeight:700,padding:sm?"6px 14px":"12px 22px",cursor:disabled?"not-allowed":"pointer",fontSize:sm?13:15,opacity:disabled?0.6:1,...style}}>{children}</button>;}
+function Inp({label,...props}){return(<div style={{marginBottom:12}}>{label&&<div style={{color:"#aaa",fontSize:13,marginBottom:4}}>{label}</div>}<input {...props} style={{width:"100%",background:"#2A2A3E",border:"1.5px solid #3A3A5C",borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:15,outline:"none",boxSizing:"border-box",...props.style}}/></div>);}
+function Sel({label,children,...props}){return(<div style={{marginBottom:12}}>{label&&<div style={{color:"#aaa",fontSize:13,marginBottom:4}}>{label}</div>}<select {...props} style={{width:"100%",background:"#2A2A3E",border:"1.5px solid #3A3A5C",borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:15,outline:"none",boxSizing:"border-box"}}>{children}</select></div>);}
+function Txta({label,...props}){return(<div style={{marginBottom:12}}>{label&&<div style={{color:"#aaa",fontSize:13,marginBottom:4}}>{label}</div>}<textarea {...props} style={{width:"100%",background:"#2A2A3E",border:"1.5px solid #3A3A5C",borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:14,outline:"none",boxSizing:"border-box",minHeight:72,resize:"vertical"}}/></div>);}
+function BarProg({val,max,color,label,unit}){const pct=Math.min(100,max>0?Math.round((val/max)*100):0);return(<div style={{marginBottom:10}}><div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:"#ccc",marginBottom:4}}><span>{label}</span><span>{val}{unit||""} / {max}{unit||""}</span></div><div style={{background:"#2A2A3E",borderRadius:99,height:10}}><div style={{background:color||G.main,borderRadius:99,height:10,width:pct+"%",transition:"width .4s"}}/></div></div>);}
+function Tag({label,active,onClick,color}){const c=color||"#6C63FF";return <button onClick={onClick} style={{padding:"5px 12px",borderRadius:99,border:`1.5px solid ${active?c:"#3A3A5C"}`,background:active?c+"33":"transparent",color:active?c:"#888",cursor:"pointer",fontSize:13,fontWeight:600,marginBottom:4}}>{label}</button>;}
+function StepBar({step,total,color}){return(<div style={{display:"flex",gap:5,marginBottom:20}}>{Array.from({length:total}).map((_,i)=><div key={i} style={{flex:1,height:4,borderRadius:99,background:i<=step?(color||G.main):"#2A2A3E"}}/>)}</div>);}
+function BackBtn({onBack,color}){return <span onClick={onBack} style={{cursor:"pointer",color:color||"#6C63FF",fontSize:22,marginRight:10}}>←</span>;}
+
+// ── Login & Onboarding ────────────────────────────────────────────────────────
+function LoginPage({users,onLogin,onCreate}){
+  const [nome,setNome]=useState(""),[senha,setSenha]=useState(""),[err,setErr]=useState("");
+  function handle(){const u=users.find(x=>x.nome.toLowerCase()===nome.toLowerCase()&&x.senha===senha);if(u){setErr("");onLogin(u);}else setErr("Usuário ou senha incorretos.");}
+  return(<div style={{minHeight:"100vh",background:"#12121F",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24}}>
+    <div style={{fontSize:40}}>🏋️</div>
+    <div style={{background:G.main,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",fontWeight:900,fontSize:32}}>FitTrack</div>
+    <div style={{color:"#888",marginBottom:28,fontSize:14}}>Seu app de treino e dieta</div>
+    <div style={{width:"100%",maxWidth:360}}>
+      <Card><Inp label="Nome" value={nome} onChange={e=>setNome(e.target.value)} placeholder="Seu nome"/><Inp label="Senha" type="password" value={senha} onChange={e=>setSenha(e.target.value)} placeholder="••••••"/>{err&&<div style={{color:"#F87171",fontSize:13,marginBottom:8}}>{err}</div>}<Btn onClick={handle} style={{width:"100%"}}>Entrar</Btn></Card>
+      <div style={{textAlign:"center",color:"#888",fontSize:14,marginTop:8}}>Não tem conta? <span style={{color:"#6C63FF",cursor:"pointer",fontWeight:700}} onClick={onCreate}>Criar perfil</span></div>
+    </div>
+  </div>);
+}
+
+const OB=[
+  {key:"nome",label:"Como quer ser chamado?",type:"text",ph:"Seu nome"},
+  {key:"senha",label:"Crie uma senha",type:"password",ph:"Mínimo 4 caracteres"},
+  {key:"idade",label:"Sua idade?",type:"number",ph:"Ex: 25"},
+  {key:"sexo",label:"Sexo biológico",type:"select",opts:[["M","Masculino"],["F","Feminino"]]},
+  {key:"peso",label:"Peso atual (kg)",type:"number",ph:"Ex: 75"},
+  {key:"altura",label:"Altura (cm)",type:"number",ph:"Ex: 175"},
+  {key:"objetivo",label:"Seu objetivo?",type:"select",opts:[["perder","🔥 Perder peso"],["ganhar","💪 Ganhar massa"],["manter","⚖️ Manter forma"],["condicionamento","🏃 Condicionamento"]]},
+  {key:"atividade",label:"Nível de atividade",type:"select",opts:[["sedentario","😴 Sedentário"],["leve","🚶 Levemente ativo"],["moderado","🚴 Moderadamente ativo"],["intenso","🏋️ Muito ativo"]]},
+  {key:"alimentacao",label:"Preferência alimentar",type:"select",opts:[["onivoro","🍖 Onívoro"],["vegetariano","🥗 Vegetariano"],["vegano","🌱 Vegano"],["outro","Outro"]]},
+  {key:"treino_dias",label:"Dias de treino por semana?",type:"select",opts:[["2","2 dias"],["3","3 dias"],["4","4 dias"],["5","5 dias"],["6","6 dias"]]},
+];
+function OnboardingPage({onDone,existingNames}){
+  const [step,setStep]=useState(0),[data,setData]=useState({}), [err,setErr]=useState("");
+  const s=OB[step],val=data[s.key]||"";
+  function next(){if(!val){setErr("Campo obrigatório.");return;}if(s.key==="senha"&&val.length<4){setErr("Senha muito curta.");return;}if(s.key==="nome"&&existingNames.includes(val.toLowerCase())){setErr("Nome já cadastrado.");return;}setErr("");if(step<OB.length-1)setStep(step+1);else onDone({...data,id:uid(),treinos:[],fichasTreino:[],fichasDieta:[],dieta:{},suplementos:[],dosesHistorico:{}});}
+  return(<div style={{minHeight:"100vh",background:"#12121F",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24}}>
+    <div style={{width:"100%",maxWidth:380}}>
+      <StepBar step={step} total={OB.length}/>
+      <div style={{color:"#888",fontSize:13,marginBottom:4}}>Passo {step+1} de {OB.length}</div>
+      <div style={{color:"#fff",fontWeight:700,fontSize:20,marginBottom:20}}>{s.label}</div>
+      <Card>{s.type==="select"?<Sel value={val} onChange={e=>setData({...data,[s.key]:e.target.value})}><option value="">Selecione...</option>{s.opts.map(([v,l])=><option key={v} value={v}>{l}</option>)}</Sel>:<Inp type={s.type} placeholder={s.ph} value={val} onChange={e=>setData({...data,[s.key]:e.target.value})}/>}{err&&<div style={{color:"#F87171",fontSize:13,marginBottom:8}}>{err}</div>}<Btn onClick={next} style={{width:"100%"}}>{step===OB.length-1?"Criar perfil 🚀":"Próximo →"}</Btn></Card>
+      {step>0&&<div style={{textAlign:"center",marginTop:10}}><span style={{color:"#888",cursor:"pointer",fontSize:14}} onClick={()=>{setStep(step-1);setErr("");}}>← Voltar</span></div>}
+    </div>
+  </div>);
+}
+
+// ── Wizard Treino ─────────────────────────────────────────────────────────────
+function TreinoWizard({user,onSave,onCancel}){
+  const [step,setStep]=useState(0);
+  const [q,setQ]=useState({objetivo:user.objetivo||"ganhar",nivel:"intermediario",dias:user.treino_dias||"4",duracao:"60",equipamentos:"academia",foco:[],restricoes:""});
+  const [resultado,setResultado]=useState(null);
+  const grupos=["Peito","Costas","Ombros","Bíceps","Tríceps","Pernas","Glúteos","Abdômen","Cardio","Full Body"];
+  function toggleFoco(g){setQ(p=>({...p,foco:p.foco.includes(g)?p.foco.filter(x=>x!==g):[...p.foco,g]}));}
+  function gerar(){const ficha=gerarFichaTreino(q,user);setResultado(ficha);setStep(2);}
+  function salvar(){if(resultado)onSave(resultado);}
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={onCancel} color="#8B5CF6"/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>📋 Gerar Ficha de Treino</div></div>
+    <StepBar step={step} total={3} color={G.purple}/>
+
+    {step===0&&<div>
+      <Card>
+        <div style={{background:"linear-gradient(135deg,#1a1a3e,#2d1b4e)",borderRadius:12,padding:12,marginBottom:16,fontSize:13,color:"#aaa"}}>💡 O sistema monta uma ficha personalizada com base no seu perfil e preferências</div>
+        <Sel label="Objetivo" value={q.objetivo} onChange={e=>setQ({...q,objetivo:e.target.value})}>
+          <option value="ganhar">💪 Ganhar massa</option><option value="perder">🔥 Emagrecer</option>
+          <option value="manter">⚖️ Definir</option><option value="condicionamento">🏃 Condicionamento</option>
+        </Sel>
+        <Sel label="Nível" value={q.nivel} onChange={e=>setQ({...q,nivel:e.target.value})}>
+          <option value="iniciante">🌱 Iniciante (0-6 meses)</option><option value="intermediario">🔥 Intermediário (6m-2a)</option><option value="avancado">💎 Avançado (2a+)</option>
+        </Sel>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+          <Sel label="Dias/semana" value={q.dias} onChange={e=>setQ({...q,dias:e.target.value})}>{["2","3","4","5","6"].map(v=><option key={v} value={v}>{v} dias</option>)}</Sel>
+          <Sel label="Duração" value={q.duracao} onChange={e=>setQ({...q,duracao:e.target.value})}>{["30","45","60","75","90"].map(v=><option key={v} value={v}>{v} min</option>)}</Sel>
+        </div>
+        <Sel label="Equipamentos" value={q.equipamentos} onChange={e=>setQ({...q,equipamentos:e.target.value})}>
+          <option value="academia">🏋️ Academia completa</option><option value="casa_halteres">🏠 Casa com halteres</option><option value="casa_sem">🏠 Peso corporal</option>
+        </Sel>
+      </Card>
+      <Btn onClick={()=>setStep(1)} style={{width:"100%"}}>Próximo →</Btn>
+    </div>}
+
+    {step===1&&<div>
+      <Card>
+        <div style={{color:"#aaa",fontSize:13,marginBottom:8}}>Foco muscular prioritário (opcional)</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}}>{grupos.map(g=><Tag key={g} label={g} active={q.foco.includes(g)} onClick={()=>toggleFoco(g)} color="#8B5CF6"/>)}</div>
+        <Txta label="Restrições / lesões" value={q.restricoes} onChange={e=>setQ({...q,restricoes:e.target.value})} placeholder="Ex: Dor no joelho, evitar agachamento com carga..."/>
+      </Card>
+      <div style={{display:"flex",gap:10}}>
+        <Btn onClick={()=>setStep(0)} grad={G.purple} style={{flex:1}}>← Voltar</Btn>
+        <Btn onClick={gerar} style={{flex:2}}>⚡ Gerar Ficha</Btn>
+      </div>
+    </div>}
+
+    {step===2&&resultado&&<div>
+      <Card style={{background:"linear-gradient(135deg,#1a1a3e,#2d1b4e)"}}>
+        <div style={{color:"#8B5CF6",fontSize:12,fontWeight:700,marginBottom:4}}>⚡ FICHA GERADA</div>
+        <div style={{color:"#fff",fontWeight:900,fontSize:16}}>{resultado.nome}</div>
+        <div style={{color:"#aaa",fontSize:13,marginTop:4}}>{resultado.info.descricao}</div>
+      </Card>
+      {resultado.dias.map((d,i)=>(
+        <Card key={i} style={{padding:14}}>
+          <div style={{fontWeight:700,color:"#fff",marginBottom:6}}>{d.dia} <span style={{color:"#F97316",fontSize:13,fontWeight:400}}>· {d.grupos.join(" + ")}</span></div>
+          {d.exercicios.map(ex=>(
+            <div key={ex.id} style={{background:"#2A2A3E",borderRadius:8,padding:"8px 10px",marginBottom:6}}>
+              <div style={{color:"#fff",fontWeight:600,fontSize:13}}>{ex.nome}</div>
+              <div style={{color:"#aaa",fontSize:12}}>{ex.series} séries × {ex.reps} · {ex.carga} · descanso {ex.descanso}</div>
+              {ex.dica&&<div style={{color:"#6C63FF",fontSize:12,marginTop:2}}>💡 {ex.dica}</div>}
+            </div>
+          ))}
+        </Card>
+      ))}
+      <Card>
+        <div style={{fontWeight:700,color:"#fff",marginBottom:8}}>💡 Dicas da ficha</div>
+        {resultado.info.dicas.map((d,i)=><div key={i} style={{color:"#aaa",fontSize:13,padding:"2px 0"}}>• {d}</div>)}
+      </Card>
+      <div style={{display:"flex",gap:8}}>
+        <Btn sm grad={G.purple} onClick={()=>{setResultado(null);gerar();}}>🔄 Regerar</Btn>
+        <Btn grad={G.green} style={{flex:1}} onClick={salvar}>💾 Salvar Ficha</Btn>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Wizard Dieta ──────────────────────────────────────────────────────────────
+function DietaWizard({user,onSave,onCancel}){
+  const meta=calcMeta(user),macros=calcMacros(user);
+  const [step,setStep]=useState(0);
+  const [q,setQ]=useState({objetivo:user.objetivo||"manter",refeicoes:"5",horarioAcordar:"07:00",horarioTreino:"18:00",orcamento:"medio",restricoes:[],outrasRestricoes:"",suplementos:""});
+  const [resultado,setResultado]=useState(null);
+  const restricoesOpts=["Glúten","Lactose","Amendoim","Ovos","Soja","Açúcar","Carne vermelha","Frutos do mar"];
+  function toggleR(r){setQ(p=>({...p,restricoes:p.restricoes.includes(r)?p.restricoes.filter(x=>x!==r):[...p.restricoes,r]}));}
+  function gerar(){const ficha=gerarFichaDieta(q,user);setResultado(ficha);setStep(2);}
+  function salvar(){if(resultado)onSave(resultado);}
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={onCancel} color="#10B981"/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>🥗 Gerar Plano de Dieta</div></div>
+    <StepBar step={step} total={3} color={G.green}/>
+
+    {step===0&&<div>
+      <Card>
+        <div style={{background:"linear-gradient(135deg,#0d2e1e,#0d3d2e)",borderRadius:12,padding:12,marginBottom:16,fontSize:13,color:"#aaa"}}>💡 O sistema monta um plano alimentar personalizado com base no seu perfil, metas e preferências</div>
+        <Sel label="Objetivo" value={q.objetivo} onChange={e=>setQ({...q,objetivo:e.target.value})}>
+          <option value="perder">🔥 Emagrecer</option><option value="ganhar">💪 Ganhar massa</option>
+          <option value="manter">⚖️ Manter</option><option value="condicionamento">🏃 Performance</option>
+        </Sel>
+        <Sel label="Refeições/dia" value={q.refeicoes} onChange={e=>setQ({...q,refeicoes:e.target.value})}>{["3","4","5","6","7"].map(v=><option key={v} value={v}>{v} refeições</option>)}</Sel>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+          <Inp label="Acorda às" type="time" value={q.horarioAcordar} onChange={e=>setQ({...q,horarioAcordar:e.target.value})}/>
+          <Inp label="Treina às" type="time" value={q.horarioTreino} onChange={e=>setQ({...q,horarioTreino:e.target.value})}/>
+        </div>
+        <Sel label="Orçamento" value={q.orcamento} onChange={e=>setQ({...q,orcamento:e.target.value})}>
+          <option value="baixo">💰 Econômico</option><option value="medio">💰💰 Moderado</option><option value="alto">💰💰💰 Sem restrição</option>
+        </Sel>
+      </Card>
+      <Btn onClick={()=>setStep(1)} style={{width:"100%"}}>Próximo →</Btn>
+    </div>}
+
+    {step===1&&<div>
+      <Card>
+        <div style={{color:"#aaa",fontSize:13,marginBottom:8}}>Restrições alimentares</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}}>{restricoesOpts.map(r=><Tag key={r} label={r} active={q.restricoes.includes(r)} onClick={()=>toggleR(r)} color="#EF4444"/>)}</div>
+        <Inp label="Outras restrições" value={q.outrasRestricoes} onChange={e=>setQ({...q,outrasRestricoes:e.target.value})} placeholder="Ex: não gosto de brócolis..."/>
+        <Txta label="Suplementos que usa" value={q.suplementos} onChange={e=>setQ({...q,suplementos:e.target.value})} placeholder="Ex: Whey, creatina 5g..."/>
+        <div style={{background:"#2A2A3E",borderRadius:10,padding:12,fontSize:13,color:"#aaa"}}>
+          <div style={{color:"#fff",fontWeight:700,marginBottom:4}}>📊 Suas metas calculadas</div>
+          <div>🔥 Calorias: <strong style={{color:"#F97316"}}>{meta} kcal</strong></div>
+          <div>💪 Proteína: <strong style={{color:"#10B981"}}>{macros.p}g</strong> · 🍚 Carbo: <strong style={{color:"#3B82F6"}}>{macros.c}g</strong> · 🥑 Gordura: <strong style={{color:"#8B5CF6"}}>{macros.g}g</strong></div>
+        </div>
+      </Card>
+      <div style={{display:"flex",gap:10}}>
+        <Btn onClick={()=>setStep(0)} grad={G.purple} style={{flex:1}}>← Voltar</Btn>
+        <Btn onClick={gerar} style={{flex:2}}>⚡ Gerar Plano</Btn>
+      </div>
+    </div>}
+
+    {step===2&&resultado&&<div>
+      <Card style={{background:"linear-gradient(135deg,#0d2e1e,#0d3d2e)"}}>
+        <div style={{color:"#10B981",fontSize:12,fontWeight:700,marginBottom:4}}>⚡ PLANO GERADO</div>
+        <div style={{color:"#fff",fontWeight:900,fontSize:16}}>{resultado.nome}</div>
+        <div style={{color:"#aaa",fontSize:13,marginTop:4}}>{resultado.info.observacoes}</div>
+        <div style={{display:"flex",gap:10,marginTop:10,flexWrap:"wrap"}}>
+          {[["🔥",resultado.info.metaCalorica,"kcal"],["💪",resultado.info.metaProteina,"g prot"],["🍚",resultado.info.metaCarbo,"g carb"],["🥑",resultado.info.metaGordura,"g gord"]].map(([ic,v,u])=>(
+            <div key={u} style={{background:"#1a3a2a",borderRadius:8,padding:"6px 12px",textAlign:"center"}}><div>{ic}</div><div style={{color:"#fff",fontWeight:700,fontSize:13}}>{v} {u}</div></div>
+          ))}
+        </div>
+      </Card>
+      {resultado.refeicoes.map((r,i)=>(
+        <Card key={i} style={{padding:14}}>
+          <div style={{fontWeight:700,color:"#fff",marginBottom:4}}>{r.nome} <span style={{color:"#F97316",fontSize:12}}>· {r.alimentos.reduce((s,a)=>s+a.calorias,0)} kcal</span> <span style={{color:"#888",fontSize:12}}>· {r.horario}</span></div>
+          {r.observacao&&<div style={{color:"#888",fontSize:12,marginBottom:6}}>💬 {r.observacao}</div>}
+          {r.alimentos.map((a,j)=>(
+            <div key={j} style={{background:"#2A2A3E",borderRadius:8,padding:"6px 10px",marginBottom:5,display:"flex",justifyContent:"space-between"}}>
+              <div><div style={{color:"#fff",fontSize:13}}>{a.alimento} <span style={{color:"#888"}}>({a.porcao})</span></div><div style={{color:"#aaa",fontSize:11}}>P:{a.proteina}g C:{a.carbo}g G:{a.gordo}g</div></div>
+              <div style={{color:"#F97316",fontWeight:700,fontSize:13}}>{a.calorias}kcal</div>
+            </div>
+          ))}
+        </Card>
+      ))}
+      <Card><div style={{fontWeight:700,color:"#fff",marginBottom:8}}>💡 Dicas nutricionais</div>{resultado.info.dicas.map((d,i)=><div key={i} style={{color:"#aaa",fontSize:13,padding:"2px 0"}}>• {d}</div>)}</Card>
+      <div style={{display:"flex",gap:8}}>
+        <Btn sm grad={G.purple} onClick={()=>{setResultado(null);gerar();}}>🔄 Regerar</Btn>
+        <Btn grad={G.green} style={{flex:1}} onClick={salvar}>💾 Salvar Plano</Btn>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Saúde ─────────────────────────────────────────────────────────────────────
+function SaudePage({user,saveUser}){
+  const [view,setView]=useState("list");
+  const [novo,setNovo]=useState({nome:"",tipo:"suplemento",dose:"",unidade:"mg",horarios:["08:00"],observacao:"",cor:"#6C63FF",ativo:true});
+  const [hTemp,setHTemp]=useState("08:00");
+  const itens=user.suplementos||[],hist=user.dosesHistorico||{},d=today(),dosesHoje=hist[d]||{};
+  const COR_OPTS=["#6C63FF","#10B981","#F97316","#3B82F6","#EF4444","#8B5CF6","#F59E0B","#EC4899"];
+  const ultimos7=Array.from({length:7},(_,i)=>{const dt=new Date();dt.setDate(dt.getDate()-(6-i));return dt.toISOString().slice(0,10);});
+  const totalPossivel=itens.filter(x=>x.ativo).reduce((s,x)=>s+x.horarios.length,0);
+  const totalTomado=Object.values(dosesHoje).filter(Boolean).length;
+  function marcarDose(id,h){const key=id+"_"+h;saveUser({...user,dosesHistorico:{...hist,[d]:{...dosesHoje,[key]:!dosesHoje[key]}}});}
+  function salvarItem(){if(!novo.nome)return;saveUser({...user,suplementos:[...itens,{...novo,id:uid(),criadoEm:today()}]});setNovo({nome:"",tipo:"suplemento",dose:"",unidade:"mg",horarios:["08:00"],observacao:"",cor:"#6C63FF",ativo:true});setView("list");}
+  function addH(){if(!novo.horarios.includes(hTemp))setNovo({...novo,horarios:[...novo.horarios,hTemp].sort()});}
+  function remH(h){setNovo({...novo,horarios:novo.horarios.filter(x=>x!==h)});}
+  function remItem(id){saveUser({...user,suplementos:itens.filter(x=>x.id!==id)});}
+  function toggleAtivo(id){saveUser({...user,suplementos:itens.map(x=>x.id===id?{...x,ativo:!x.ativo}:x)});}
+
+  if(view==="novo")return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={()=>setView("list")} color="#F59E0B"/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>➕ Novo Item</div></div>
+    <Card>
+      <Inp label="Nome" value={novo.nome} onChange={e=>setNovo({...novo,nome:e.target.value})} placeholder="Ex: Vitamina D3, Whey, Omeprazol..."/>
+      <Sel label="Tipo" value={novo.tipo} onChange={e=>setNovo({...novo,tipo:e.target.value})}><option value="suplemento">💪 Suplemento</option><option value="remedio">💊 Remédio</option><option value="vitamina">🌟 Vitamina / Mineral</option><option value="outro">🔵 Outro</option></Sel>
+      <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:8}}><Inp label="Dose" value={novo.dose} onChange={e=>setNovo({...novo,dose:e.target.value})} placeholder="Ex: 500"/><Sel label="Unidade" value={novo.unidade} onChange={e=>setNovo({...novo,unidade:e.target.value})}>{["mg","g","mcg","UI","ml","cápsula","comprimido","scoop","gota"].map(u=><option key={u} value={u}>{u}</option>)}</Sel></div>
+      <div style={{marginBottom:12}}>
+        <div style={{color:"#aaa",fontSize:13,marginBottom:8}}>Horários de lembrete</div>
+        <div style={{display:"flex",gap:8,marginBottom:8}}><input type="time" value={hTemp} onChange={e=>setHTemp(e.target.value)} style={{flex:1,background:"#2A2A3E",border:"1.5px solid #3A3A5C",borderRadius:10,padding:"8px 12px",color:"#fff",fontSize:15,outline:"none"}}/><Btn sm onClick={addH} grad={G.teal}>+ Add</Btn></div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{novo.horarios.map(h=><div key={h} style={{background:"#2A2A3E",borderRadius:99,padding:"4px 12px",display:"flex",alignItems:"center",gap:6}}><span style={{color:"#fff",fontSize:13}}>⏰ {h}</span><span style={{color:"#EF4444",cursor:"pointer"}} onClick={()=>remH(h)}>×</span></div>)}</div>
+      </div>
+      <div style={{marginBottom:12}}><div style={{color:"#aaa",fontSize:13,marginBottom:8}}>Cor</div><div style={{display:"flex",gap:8}}>{COR_OPTS.map(c=><div key={c} onClick={()=>setNovo({...novo,cor:c})} style={{width:28,height:28,borderRadius:99,background:c,cursor:"pointer",border:novo.cor===c?"3px solid #fff":"3px solid transparent"}}/>)}</div></div>
+      <Txta label="Observações" value={novo.observacao} onChange={e=>setNovo({...novo,observacao:e.target.value})} placeholder="Ex: Tomar com água, antes do treino..."/>
+    </Card>
+    <Btn onClick={salvarItem} style={{width:"100%"}}>💾 Salvar</Btn>
+  </div>);
+
+  return(<div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><div style={{fontWeight:800,fontSize:22,color:"#fff"}}>💊 Saúde</div><Btn sm grad={G.gold} onClick={()=>setView("novo")}>+ Adicionar</Btn></div>
+    {itens.filter(x=>x.ativo).length>0&&<Card style={{background:"linear-gradient(135deg,#1a1a0d,#2d2d0a)"}}>
+      <div style={{fontWeight:700,color:"#F59E0B",marginBottom:8}}>📋 Checklist — {new Date().toLocaleDateString("pt-BR")}</div>
+      <BarProg val={totalTomado} max={Math.max(totalPossivel,1)} color={G.gold} label="Doses tomadas"/>
+      {itens.filter(x=>x.ativo).map(item=>(<div key={item.id} style={{marginBottom:10}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}><div style={{width:10,height:10,borderRadius:99,background:item.cor}}/><span style={{color:"#fff",fontWeight:600}}>{TIPO_IC[item.tipo]} {item.nome}</span><span style={{color:"#888",fontSize:12}}>{item.dose} {item.unidade}</span></div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",paddingLeft:18}}>{item.horarios.map(h=>{const key=item.id+"_"+h,tomado=dosesHoje[key];return(<button key={h} onClick={()=>marcarDose(item.id,h)} style={{padding:"5px 12px",borderRadius:99,border:"2px solid "+(tomado?"#10B981":item.cor),background:tomado?"#10B98133":"transparent",color:tomado?"#10B981":"#aaa",cursor:"pointer",fontSize:13,fontWeight:600}}>{tomado?"✅":"⏰"} {h}</button>);})}</div>
+      </div>))}
+    </Card>}
+    {itens.length===0?<div style={{color:"#888",textAlign:"center",marginTop:40}}>Nenhum item cadastrado.<br/><span style={{color:"#F59E0B"}}>Adicione remédios, suplementos ou vitaminas!</span></div>:itens.map(item=>(
+      <Card key={item.id} style={{borderLeft:"4px solid "+item.cor}}>
+        <div style={{display:"flex",justifyContent:"space-between"}}>
+          <div><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}><span style={{fontSize:18}}>{TIPO_IC[item.tipo]}</span><span style={{color:"#fff",fontWeight:700}}>{item.nome}</span><span style={{background:item.cor+"33",color:item.cor,borderRadius:99,padding:"2px 8px",fontSize:11}}>{item.tipo}</span></div><div style={{color:"#aaa",fontSize:13}}>Dose: {item.dose} {item.unidade}</div><div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:6}}>{item.horarios.map(h=><span key={h} style={{background:"#2A2A3E",borderRadius:99,padding:"3px 10px",fontSize:12,color:"#fff"}}>⏰ {h}</span>)}</div>{item.observacao&&<div style={{color:"#888",fontSize:12,marginTop:6}}>💬 {item.observacao}</div>}</div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}><button onClick={()=>toggleAtivo(item.id)} style={{padding:"4px 10px",borderRadius:99,border:"none",background:item.ativo?"#10B98133":"#3A3A5C",color:item.ativo?"#10B981":"#888",cursor:"pointer",fontSize:12,fontWeight:700}}>{item.ativo?"Ativo":"Pausado"}</button><button onClick={()=>remItem(item.id)} style={{padding:"4px 10px",borderRadius:99,border:"none",background:"#EF444433",color:"#EF4444",cursor:"pointer",fontSize:12}}>🗑</button></div>
+        </div>
+      </Card>
+    ))}
+    {itens.length>0&&<Card>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:12}}>📊 Adesão — 7 dias</div>
+      <div style={{display:"flex",gap:6}}>{ultimos7.map(dt=>{const doses=hist[dt]||{},total=itens.filter(x=>x.ativo).reduce((s,x)=>s+x.horarios.length,0),tomadas=Object.values(doses).filter(Boolean).length,pct=total>0?Math.round((tomadas/total)*100):0;return(<div key={dt} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}><div style={{fontSize:11,color:pct>=80?"#10B981":pct>=50?"#F59E0B":"#EF4444",fontWeight:700}}>{pct}%</div><div style={{width:"100%",background:pct>=80?G.green:pct>=50?G.gold:G.red,borderRadius:"4px 4px 0 0",height:Math.max(4,pct*0.6)+"px"}}/><div style={{fontSize:10,color:"#aaa"}}>{dt.slice(5)}</div></div>);})}</div>
+    </Card>}
+  </div>);
+}
+
+// ── Treinos ───────────────────────────────────────────────────────────────────
+function Treinos({user,saveUser}){
+  const [tab,setTab]=useState("registros"),[view,setView]=useState("list"),[fichaVer,setFichaVer]=useState(null);
+  const [novoT,setNovoT]=useState({nome:"",exercicios:[]});
+  const [novoEx,setNovoEx]=useState({nome:"",tipo:"musculacao",series:"",reps:"",carga:"",rpe:"7",calorias:""});
+  const treinos=user.treinos||[],fichas=user.fichasTreino||[];
+  function addEx(){if(!novoEx.nome)return;setNovoT({...novoT,exercicios:[...novoT.exercicios,{...novoEx,id:uid()}]});setNovoEx({nome:"",tipo:"musculacao",series:"",reps:"",carga:"",rpe:"7",calorias:""});}
+  function salvarT(){if(!novoT.nome||!novoT.exercicios.length)return;saveUser({...user,treinos:[...treinos,{...novoT,id:uid(),data:today()}]});setNovoT({nome:"",exercicios:[]});setView("list");}
+  function salvarFicha(f){saveUser({...user,fichasTreino:[...fichas,f]});setView("list");}
+
+  if(view==="wizard")return <TreinoWizard user={user} onSave={salvarFicha} onCancel={()=>setView("list")}/>;
+
+  if(view==="verFicha"&&fichaVer)return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={()=>setView("list")}/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>{fichaVer.nome}</div></div>
+    {fichaVer.info?.descricao&&<Card style={{background:"linear-gradient(135deg,#1a1a3e,#2d1b4e)"}}><div style={{color:"#aaa",fontSize:13}}>{fichaVer.info.descricao}</div></Card>}
+    {fichaVer.dias.map(d=>(<Card key={d.id} style={{padding:14}}>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:6}}>{d.dia} <span style={{color:"#F97316",fontSize:13}}>{(d.grupos||[]).join(" + ")}</span></div>
+      {d.exercicios.map(ex=>(<div key={ex.id} style={{background:"#2A2A3E",borderRadius:8,padding:"8px 10px",marginBottom:6}}>
+        <div style={{color:"#fff",fontWeight:600,fontSize:13}}>{ex.nome}</div>
+        <div style={{color:"#aaa",fontSize:12}}>{ex.series}×{ex.reps} · {ex.carga} {ex.descanso&&"· descanso "+ex.descanso}</div>
+        {ex.dica&&<div style={{color:"#6C63FF",fontSize:12,marginTop:2}}>💡 {ex.dica}</div>}
+      </div>))}
+    </Card>))}
+    {fichaVer.info?.dicas?.length>0&&<Card><div style={{fontWeight:700,color:"#fff",marginBottom:8}}>💡 Dicas</div>{fichaVer.info.dicas.map((d,i)=><div key={i} style={{color:"#aaa",fontSize:13}}>• {d}</div>)}</Card>}
+    <Btn sm grad={G.red} onClick={()=>{saveUser({...user,fichasTreino:fichas.filter(x=>x.id!==fichaVer.id)});setView("list");}}>🗑 Excluir</Btn>
+  </div>);
+
+  if(view==="novoRegistro")return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={()=>setView("list")}/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>Registrar Treino</div></div>
+    <Card><Inp label="Nome do treino" value={novoT.nome} onChange={e=>setNovoT({...novoT,nome:e.target.value})} placeholder="Ex: Treino A – Peito"/></Card>
+    {novoT.exercicios.map(ex=><Card key={ex.id} style={{padding:12}}><div style={{color:"#fff",fontWeight:700}}>{ex.nome}</div><div style={{color:"#aaa",fontSize:13}}>{ex.series}×{ex.reps} {ex.carga&&"· "+ex.carga+"kg"}</div></Card>)}
+    <Card>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:10}}>➕ Exercício</div>
+      <Inp label="Nome" value={novoEx.nome} onChange={e=>setNovoEx({...novoEx,nome:e.target.value})} placeholder="Ex: Supino reto"/>
+      <Sel label="Tipo" value={novoEx.tipo} onChange={e=>setNovoEx({...novoEx,tipo:e.target.value})}>{["musculacao","cardio","funcional","yoga","pilates","outro"].map(t=><option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>)}</Sel>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+        <Inp label="Séries" type="number" value={novoEx.series} onChange={e=>setNovoEx({...novoEx,series:e.target.value})}/>
+        <Inp label="Reps" type="number" value={novoEx.reps} onChange={e=>setNovoEx({...novoEx,reps:e.target.value})}/>
+        <Inp label="Carga (kg)" type="number" value={novoEx.carga} onChange={e=>setNovoEx({...novoEx,carga:e.target.value})}/>
+        <Inp label="Kcal est." type="number" value={novoEx.calorias} onChange={e=>setNovoEx({...novoEx,calorias:e.target.value})}/>
+        <div style={{gridColumn:"1/-1"}}><div style={{color:"#aaa",fontSize:13,marginBottom:4}}>RPE ({novoEx.rpe})</div><input type="range" min="1" max="10" value={novoEx.rpe} onChange={e=>setNovoEx({...novoEx,rpe:e.target.value})} style={{width:"100%",accentColor:"#6C63FF"}}/></div>
+      </div>
+      <Btn onClick={addEx} grad={G.green} sm>+ Adicionar</Btn>
+    </Card>
+    <Btn onClick={salvarT} style={{width:"100%"}}>💾 Salvar Treino</Btn>
+  </div>);
+
+  return(<div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+      <div style={{fontWeight:800,fontSize:22,color:"#fff"}}>🏋️ Treinos</div>
+      <div style={{display:"flex",gap:6}}><Btn sm grad={G.purple} onClick={()=>setView("wizard")}>⚡ Gerar Ficha</Btn><Btn sm onClick={()=>setView("novoRegistro")}>+ Registrar</Btn></div>
+    </div>
+    <div style={{display:"flex",background:"#1E1E2E",borderRadius:12,marginBottom:16,padding:4}}>
+      {[["registros","📝 Registros"],["fichas","📋 Fichas"]].map(([t,l])=><button key={t} onClick={()=>setTab(t)} style={{flex:1,padding:"8px 0",borderRadius:10,border:"none",background:tab===t?G.main:"transparent",color:"#fff",fontWeight:700,cursor:"pointer",fontSize:14}}>{l}</button>)}
+    </div>
+    {tab==="registros"&&(treinos.length===0?<div style={{color:"#888",textAlign:"center",marginTop:40}}>Nenhum treino registrado.</div>:[...treinos].reverse().map(t=>(
+      <Card key={t.id}>
+        <div style={{display:"flex",justifyContent:"space-between"}}><div><div style={{color:"#fff",fontWeight:700}}>{t.nome}</div><div style={{color:"#888",fontSize:13}}>{new Date(t.data+"T12:00:00").toLocaleDateString("pt-BR")}</div></div><div style={{color:"#F97316",fontWeight:700}}>{t.exercicios.reduce((s,e)=>s+(parseInt(e.calorias)||0),0)} kcal</div></div>
+        <div style={{marginTop:8}}>{t.exercicios.map(ex=><div key={ex.id} style={{background:"#2A2A3E",borderRadius:8,padding:"5px 10px",marginBottom:5,fontSize:13}}><span style={{color:"#fff",fontWeight:600}}>{ex.nome}</span><span style={{color:"#aaa"}}> · {ex.series}×{ex.reps} {ex.carga&&"· "+ex.carga+"kg"}</span></div>)}</div>
+        <Btn sm grad={G.red} style={{marginTop:6}} onClick={()=>saveUser({...user,treinos:treinos.filter(x=>x.id!==t.id)})}>🗑</Btn>
+      </Card>
+    )))}
+    {tab==="fichas"&&(fichas.length===0?<div style={{color:"#888",textAlign:"center",marginTop:40}}>Nenhuma ficha.<br/><span style={{color:"#8B5CF6"}}>Clique em ⚡ Gerar Ficha!</span></div>:fichas.map(f=>(
+      <Card key={f.id} onClick={()=>{setFichaVer(f);setView("verFicha");}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div><div style={{color:"#fff",fontWeight:700,fontSize:15}}>{f.nome}</div><div style={{color:"#888",fontSize:13}}>{new Date(f.criadaEm+"T12:00:00").toLocaleDateString("pt-BR")}</div></div>
+          <div style={{textAlign:"right"}}><div style={{color:"#8B5CF6",fontWeight:700}}>{f.dias.length} dias</div><div style={{color:"#888",fontSize:12}}>{f.dias.reduce((s,d)=>s+d.exercicios.length,0)} exerc.</div></div>
+        </div>
+      </Card>
+    )))}
+  </div>);
+}
+
+// ── Dieta ─────────────────────────────────────────────────────────────────────
+function Dieta({user,saveUser}){
+  const [tab,setTab]=useState("hoje"),[view,setView]=useState("list"),[fichaVer,setFichaVer]=useState(null);
+  const d=today(),dieta=user.dieta||{},dia=dieta[d]||{refeicoes:[],agua:0};
+  const fichas=user.fichasDieta||[],meta=calcMeta(user),macros=calcMacros(user),aguaMeta=calcAgua(user);
+  const [novaRef,setNovaRef]=useState({alimento:"",porcao:"100",calorias:"",proteina:"",carbo:"",gordo:"",refeicao:"almoço"});
+  const [sugestao,setSugestao]=useState(null),[aguaAdd,setAguaAdd]=useState(250);
+  const calHoje=dia.refeicoes.reduce((s,r)=>s+r.calorias,0);
+  const protHoje=dia.refeicoes.reduce((s,r)=>s+r.proteina,0);
+  const carbHoje=dia.refeicoes.reduce((s,r)=>s+r.carbo,0);
+  const gordHoje=dia.refeicoes.reduce((s,r)=>s+r.gordo,0);
+  function handleAlim(e){const nome=e.target.value;setNovaRef(prev=>{const p=parseFloat(prev.porcao)||100,f=buscarAlimento(nome);if(f){setSugestao(f);const fator=p/100;return{...prev,alimento:nome,calorias:String(Math.round(f.cal*fator)),proteina:String((f.p*fator).toFixed(1)),carbo:String((f.c*fator).toFixed(1)),gordo:String((f.g*fator).toFixed(1))};}setSugestao(null);return{...prev,alimento:nome};});}
+  function handlePorcao(e){const p=parseFloat(e.target.value)||100;setNovaRef(prev=>{if(sugestao){const f=p/100;return{...prev,porcao:e.target.value,calorias:String(Math.round(sugestao.cal*f)),proteina:String((sugestao.p*f).toFixed(1)),carbo:String((sugestao.c*f).toFixed(1)),gordo:String((sugestao.g*f).toFixed(1))};}return{...prev,porcao:e.target.value};});}
+  function addAlim(){if(!novaRef.alimento||!novaRef.calorias)return;const item={...novaRef,id:uid(),calorias:parseInt(novaRef.calorias),proteina:parseFloat(novaRef.proteina)||0,carbo:parseFloat(novaRef.carbo)||0,gordo:parseFloat(novaRef.gordo)||0};saveUser({...user,dieta:{...dieta,[d]:{...dia,refeicoes:[...dia.refeicoes,item]}}});setNovaRef({alimento:"",porcao:"100",calorias:"",proteina:"",carbo:"",gordo:"",refeicao:novaRef.refeicao});setSugestao(null);}
+  function addAgua(){saveUser({...user,dieta:{...dieta,[d]:{...dia,agua:(dia.agua||0)+aguaAdd}}});}
+  function remAlim(id){saveUser({...user,dieta:{...dieta,[d]:{...dia,refeicoes:dia.refeicoes.filter(x=>x.id!==id)}}});}
+  function salvarFicha(f){saveUser({...user,fichasDieta:[...fichas,f]});setView("list");}
+  const rfOpts=["café da manhã","lanche manhã","pré-treino","almoço","lanche tarde","pós-treino","jantar","ceia"];
+
+  if(view==="wizard")return <DietaWizard user={user} onSave={salvarFicha} onCancel={()=>setView("list")}/>;
+
+  if(view==="verFicha"&&fichaVer)return(<div>
+    <div style={{display:"flex",alignItems:"center",marginBottom:16}}><BackBtn onBack={()=>setView("list")} color="#10B981"/><div style={{fontWeight:800,fontSize:20,color:"#fff"}}>{fichaVer.nome}</div></div>
+    {fichaVer.info?.observacoes&&<Card style={{background:"linear-gradient(135deg,#0d2e1e,#0d3d2e)"}}><div style={{color:"#aaa",fontSize:13}}>{fichaVer.info.observacoes}</div></Card>}
+    <Card>{[["Meta calórica",fichaVer.info.metaCalorica+" kcal"],["Proteína",fichaVer.info.metaProteina+"g"],["Carboidratos",fichaVer.info.metaCarbo+"g"],["Gorduras",fichaVer.info.metaGordura+"g"],["Água",fichaVer.info.metaAgua+"ml"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #2A2A3E",fontSize:14}}><span style={{color:"#aaa"}}>{l}</span><span style={{color:"#fff",fontWeight:600}}>{v}</span></div>)}</Card>
+    {fichaVer.refeicoes.map(r=>(<Card key={r.id} style={{padding:14}}>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:4}}>{r.nome} <span style={{color:"#F97316",fontSize:12}}>{r.alimentos.reduce((s,a)=>s+a.calorias,0)} kcal</span></div>
+      {r.observacao&&<div style={{color:"#888",fontSize:12,marginBottom:6}}>💬 {r.observacao}</div>}
+      {r.alimentos.map(a=><div key={a.id} style={{background:"#2A2A3E",borderRadius:8,padding:"6px 10px",marginBottom:5,display:"flex",justifyContent:"space-between"}}><div><div style={{color:"#fff",fontSize:13}}>{a.alimento} {a.porcao&&<span style={{color:"#888"}}>({a.porcao})</span>}</div><div style={{color:"#aaa",fontSize:11}}>P:{a.proteina}g C:{a.carbo}g G:{a.gordo}g</div></div><div style={{color:"#F97316",fontWeight:700}}>{a.calorias} kcal</div></div>)}
+    </Card>))}
+    {fichaVer.info?.dicas?.length>0&&<Card><div style={{fontWeight:700,color:"#fff",marginBottom:8}}>💡 Dicas</div>{fichaVer.info.dicas.map((d,i)=><div key={i} style={{color:"#aaa",fontSize:13}}>• {d}</div>)}</Card>}
+    <Btn sm grad={G.red} onClick={()=>{saveUser({...user,fichasDieta:fichas.filter(x=>x.id!==fichaVer.id)});setView("list");}}>🗑 Excluir</Btn>
+  </div>);
+
+  return(<div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+      <div style={{fontWeight:800,fontSize:22,color:"#fff"}}>🥗 Dieta</div>
+      {tab==="fichas"&&<Btn sm grad={G.teal} onClick={()=>setView("wizard")}>⚡ Gerar Plano</Btn>}
+    </div>
+    <div style={{display:"flex",background:"#1E1E2E",borderRadius:12,marginBottom:16,padding:4}}>
+      {[["hoje","📝 Hoje"],["fichas","📋 Fichas"]].map(([t,l])=><button key={t} onClick={()=>setTab(t)} style={{flex:1,padding:"8px 0",borderRadius:10,border:"none",background:tab===t?G.green:"transparent",color:"#fff",fontWeight:700,cursor:"pointer",fontSize:14}}>{l}</button>)}
+    </div>
+    {tab==="hoje"&&<div>
+      <Card>
+        <BarProg val={calHoje} max={meta} color={G.red} label="Calorias" unit=" kcal"/>
+        <BarProg val={protHoje} max={macros.p} color={G.green} label="Proteína" unit="g"/>
+        <BarProg val={carbHoje} max={macros.c} color={G.blue} label="Carboidratos" unit="g"/>
+        <BarProg val={gordHoje} max={macros.g} color={G.purple} label="Gorduras" unit="g"/>
+        <BarProg val={dia.agua||0} max={aguaMeta} color={G.blue} label="Água" unit="ml"/>
+      </Card>
+      <Card>
+        <div style={{fontWeight:700,color:"#fff",marginBottom:10}}>💧 Água</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>{[150,200,250,300,500].map(ml=><button key={ml} onClick={()=>setAguaAdd(ml)} style={{padding:"6px 14px",borderRadius:99,border:"none",background:aguaAdd===ml?G.blue:"#2A2A3E",color:"#fff",cursor:"pointer",fontWeight:600,fontSize:13}}>{ml}ml</button>)}</div>
+        <Btn onClick={addAgua} grad={G.blue} sm>+ {aguaAdd}ml</Btn>
+      </Card>
+      <Card>
+        <div style={{fontWeight:700,color:"#fff",marginBottom:10}}>➕ Adicionar alimento</div>
+        <Sel label="Refeição" value={novaRef.refeicao} onChange={e=>setNovaRef({...novaRef,refeicao:e.target.value})}>{rfOpts.map(r=><option key={r} value={r}>{r.charAt(0).toUpperCase()+r.slice(1)}</option>)}</Sel>
+        <div style={{marginBottom:12}}>
+          <div style={{color:"#aaa",fontSize:13,marginBottom:4}}>Alimento</div>
+          <input value={novaRef.alimento} onChange={handleAlim} placeholder="Ex: Frango grelhado, Arroz, Banana..." style={{width:"100%",background:"#2A2A3E",border:"1.5px solid "+(sugestao?"#10B981":"#3A3A5C"),borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:15,outline:"none",boxSizing:"border-box"}}/>
+          {sugestao&&<div style={{background:"#10B98122",border:"1px solid #10B981",borderRadius:8,padding:"6px 12px",marginTop:4,fontSize:13,color:"#10B981"}}>✅ {sugestao.n} — macros calculados automaticamente</div>}
+        </div>
+        <Inp label="Porção (g/ml)" type="number" value={novaRef.porcao} onChange={handlePorcao}/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+          <Inp label="Calorias (kcal)" type="number" value={novaRef.calorias} onChange={e=>setNovaRef({...novaRef,calorias:e.target.value})}/>
+          <Inp label="Proteína (g)" type="number" value={novaRef.proteina} onChange={e=>setNovaRef({...novaRef,proteina:e.target.value})}/>
+          <Inp label="Carboidratos (g)" type="number" value={novaRef.carbo} onChange={e=>setNovaRef({...novaRef,carbo:e.target.value})}/>
+          <Inp label="Gorduras (g)" type="number" value={novaRef.gordo} onChange={e=>setNovaRef({...novaRef,gordo:e.target.value})}/>
+        </div>
+        <Btn onClick={addAlim} grad={G.green} sm>+ Adicionar</Btn>
+      </Card>
+      {rfOpts.map(ref=>{const items=dia.refeicoes.filter(r=>r.refeicao===ref);if(!items.length)return null;return(<Card key={ref}><div style={{fontWeight:700,color:"#fff",marginBottom:8,textTransform:"capitalize"}}>{ref}</div>{items.map(item=>(<div key={item.id} style={{background:"#2A2A3E",borderRadius:8,padding:"8px 12px",marginBottom:6,display:"flex",justifyContent:"space-between"}}><div><div style={{color:"#fff",fontSize:14,fontWeight:600}}>{item.alimento} {item.porcao&&<span style={{color:"#888",fontWeight:400}}>({item.porcao}g)</span>}</div><div style={{color:"#aaa",fontSize:12}}>P:{item.proteina}g C:{item.carbo}g G:{item.gordo}g</div></div><div style={{textAlign:"right"}}><div style={{color:"#F97316",fontWeight:700}}>{item.calorias} kcal</div><span style={{cursor:"pointer",color:"#EF4444",fontSize:18}} onClick={()=>remAlim(item.id)}>×</span></div></div>))}</Card>);})}
+    </div>}
+    {tab==="fichas"&&(fichas.length===0?<div style={{color:"#888",textAlign:"center",marginTop:40}}>Nenhuma ficha.<br/><span style={{color:"#10B981"}}>Clique em ⚡ Gerar Plano!</span></div>:fichas.map(f=>(<Card key={f.id} onClick={()=>{setFichaVer(f);setView("verFicha");}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><div><div style={{color:"#fff",fontWeight:700}}>{f.nome}</div><div style={{color:"#888",fontSize:13}}>{new Date(f.criadaEm+"T12:00:00").toLocaleDateString("pt-BR")}</div></div><div style={{textAlign:"right"}}><div style={{color:"#10B981",fontWeight:700}}>{f.info.metaCalorica} kcal</div><div style={{color:"#888",fontSize:12}}>{f.refeicoes.length} refeições</div></div></div>
+    </Card>)))}
+  </div>);
+}
+
+// ── Home ──────────────────────────────────────────────────────────────────────
+function Home({user,saveUser}){
+  const meta=calcMeta(user),macros=calcMacros(user),aguaMeta=calcAgua(user);
+  const d=today(),dia=(user.dieta&&user.dieta[d])||{refeicoes:[],agua:0};
+  const treinosHoje=(user.treinos||[]).filter(t=>t.data===d);
+  const calHoje=dia.refeicoes.reduce((s,r)=>s+r.calorias,0);
+  const protHoje=dia.refeicoes.reduce((s,r)=>s+(r.proteina||0),0);
+  const carbHoje=dia.refeicoes.reduce((s,r)=>s+(r.carbo||0),0);
+  const gordHoje=dia.refeicoes.reduce((s,r)=>s+(r.gordo||0),0);
+  const agora=new Date(),horaAtual=String(agora.getHours()).padStart(2,"0")+":"+String(agora.getMinutes()).padStart(2,"0");
+  const dosesHoje=(user.dosesHistorico&&user.dosesHistorico[d])||{};
+  const alertas=(user.suplementos||[]).filter(s=>s.ativo).flatMap(s=>s.horarios.filter(h=>!dosesHoje[s.id+"_"+h]&&h<=horaAtual).map(h=>({...s,horario:h,key:s.id+"_"+h})));
+  function marcarDose(key){saveUser({...user,dosesHistorico:{...user.dosesHistorico,[d]:{...dosesHoje,[key]:true}}});}
+  const objLabel={perder:"🔥 Perder peso",ganhar:"💪 Ganhar massa",manter:"⚖️ Manter forma",condicionamento:"🏃 Condicionamento"};
+  return(<div>
+    <div style={{background:G.main,borderRadius:18,padding:20,marginBottom:16}}>
+      <div style={{color:"rgba(255,255,255,.7)",fontSize:14}}>Olá,</div>
+      <div style={{color:"#fff",fontWeight:900,fontSize:26}}>{user.nome} 👋</div>
+      <div style={{color:"rgba(255,255,255,.8)",fontSize:13,marginTop:4}}>{objLabel[user.objetivo]} · {user.peso}kg · {user.altura}cm</div>
+    </div>
+    {alertas.length>0&&<Card style={{background:"linear-gradient(135deg,#2d1a00,#3d2a00)",borderLeft:"4px solid #F59E0B"}}>
+      <div style={{fontWeight:700,color:"#F59E0B",marginBottom:10}}>⏰ Dose(s) pendente(s)!</div>
+      {alertas.map(a=><div key={a.key} style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"#2A2A3E",borderRadius:10,padding:"8px 12px",marginBottom:6}}><span style={{color:"#fff"}}>{TIPO_IC[a.tipo]} {a.nome} · {a.dose} {a.unidade} · {a.horario}</span><Btn sm grad={G.green} onClick={()=>marcarDose(a.key)}>✅ Tomei</Btn></div>)}
+    </Card>}
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+      {[{l:"Meta calórica",v:meta+" kcal",i:"🎯",g:G.red},{l:"Proteína",v:macros.p+"g",i:"💪",g:G.green},{l:"Carboidratos",v:macros.c+"g",i:"🍚",g:G.blue},{l:"Gorduras",v:macros.g+"g",i:"🥑",g:G.purple}].map(({l,v,i,g})=>(
+        <div key={l} style={{background:"#1E1E2E",borderRadius:14,padding:16}}><div style={{fontSize:22}}>{i}</div><div style={{background:g,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",fontWeight:800,fontSize:18}}>{v}</div><div style={{color:"#888",fontSize:12}}>{l}</div></div>
+      ))}
+    </div>
+    <Card>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:12}}>📊 Hoje — {new Date().toLocaleDateString("pt-BR")}</div>
+      <BarProg val={calHoje} max={meta} color={G.red} label="Calorias" unit=" kcal"/>
+      <BarProg val={protHoje} max={macros.p} color={G.green} label="Proteína" unit="g"/>
+      <BarProg val={carbHoje} max={macros.c} color={G.blue} label="Carboidratos" unit="g"/>
+      <BarProg val={gordHoje} max={macros.g} color={G.purple} label="Gorduras" unit="g"/>
+      <BarProg val={dia.agua||0} max={aguaMeta} color={G.blue} label="Água" unit="ml"/>
+    </Card>
+    <Card>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:8}}>🏋️ Treinos hoje</div>
+      {treinosHoje.length===0?<div style={{color:"#888",fontSize:14}}>Nenhum treino hoje.</div>:treinosHoje.map(t=><div key={t.id} style={{background:"#2A2A3E",borderRadius:10,padding:10,marginBottom:8}}><div style={{color:"#fff",fontWeight:700}}>{t.nome}</div><div style={{color:"#aaa",fontSize:13}}>{t.exercicios.length} exercícios</div></div>)}
+    </Card>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+      {[["📋",(user.fichasTreino||[]).length,"Fichas treino","#8B5CF6"],["🥗",(user.fichasDieta||[]).length,"Fichas dieta","#10B981"],["💊",(user.suplementos||[]).filter(x=>x.ativo).length,"Suplementos","#F59E0B"]].map(([ic,v,l,c])=>(
+        <div key={l} style={{background:"#1E1E2E",borderRadius:14,padding:12,textAlign:"center"}}><div style={{fontSize:20}}>{ic}</div><div style={{color:c,fontWeight:700,fontSize:18}}>{v}</div><div style={{color:"#888",fontSize:11}}>{l}</div></div>
+      ))}
+    </div>
+  </div>);
+}
+
+// ── Progresso melhorado ───────────────────────────────────────────────────────
+function Progresso({user}){
+  const [periodo,setPeriodo]=useState("7");
+  const treinos=user.treinos||[],dieta=user.dieta||{},suplementos=user.suplementos||[];
+  const nDias=parseInt(periodo);
+  const dias=Array.from({length:nDias},(_,i)=>{const dt=new Date();dt.setDate(dt.getDate()-(nDias-1-i));return dt.toISOString().slice(0,10);});
+  const meta=calcMeta(user),macros=calcMacros(user);
+
+  const calPorDia=dias.map(d=>({d:d.slice(5),cal:dieta[d]?dieta[d].refeicoes.reduce((s,r)=>s+r.calorias,0):0}));
+  const protPorDia=dias.map(d=>({d:d.slice(5),p:dieta[d]?dieta[d].refeicoes.reduce((s,r)=>s+r.proteina,0):0}));
+  const aguaPorDia=dias.map(d=>({d:d.slice(5),a:dieta[d]?dieta[d].agua||0:0}));
+  const trPorDia=dias.map(d=>({d:d.slice(5),n:treinos.filter(t=>t.data===d).length}));
+  const maxCal=Math.max(meta,...calPorDia.map(x=>x.cal),100);
+  const aguaMeta=calcAgua(user);
+
+  const diasBatiuCal=calPorDia.filter(x=>x.cal>0&&Math.abs(x.cal-meta)/meta<0.1).length;
+  const diasComTreino=trPorDia.filter(x=>x.n>0).length;
+  const mediaAgua=aguaPorDia.length>0?Math.round(aguaPorDia.reduce((s,x)=>s+x.a,0)/aguaPorDia.filter(x=>x.a>0).length)||0:0;
+
+  // adesão suplementos
+  const hist=user.dosesHistorico||{};
+  const adesaoMedia=dias.reduce((s,d)=>{const doses=hist[d]||{},total=suplementos.filter(x=>x.ativo).reduce((ss,x)=>ss+x.horarios.length,0),tomadas=Object.values(doses).filter(Boolean).length;return s+(total>0?tomadas/total:0);},0)/Math.max(dias.filter(d=>suplementos.filter(x=>x.ativo).length>0).length,1);
+
+  function GraficoBarras({dados,maxV,color,label,unit,metaV}){
+    return(<div>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:8,fontSize:14}}>{label}</div>
+      <div style={{display:"flex",alignItems:"flex-end",gap:nDias>14?2:4,height:80}}>
+        {dados.map(({d,val},i)=>(
+          <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+            <div style={{width:"100%",background:metaV&&val>0&&Math.abs(val-metaV)/metaV<0.15?G.green:color,borderRadius:"3px 3px 0 0",height:Math.max(2,(val/maxV)*70)+"px",opacity:val>0?1:0.2}}/>
+            {nDias<=14&&<div style={{fontSize:9,color:"#666",transform:"rotate(-45deg)",whiteSpace:"nowrap"}}>{d.slice(3)}</div>}
+          </div>
+        ))}
+      </div>
+      {metaV&&<div style={{color:"#888",fontSize:11,marginTop:4}}>Meta: {metaV}{unit}</div>}
+    </div>);}
+
+  return(<div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+      <div style={{fontWeight:800,fontSize:22,color:"#fff"}}>📈 Progresso</div>
+      <div style={{display:"flex",gap:6}}>
+        {[["7","7d"],["14","14d"],["30","30d"]].map(([v,l])=><button key={v} onClick={()=>setPeriodo(v)} style={{padding:"6px 12px",borderRadius:99,border:"none",background:periodo===v?G.main:"#2A2A3E",color:"#fff",cursor:"pointer",fontSize:13,fontWeight:700}}>{l}</button>)}
+      </div>
+    </div>
+
+    {/* Cards de resumo */}
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+      {[
+        {ic:"🏋️",val:diasComTreino,label:"Dias treinados",sub:"de "+nDias+" dias",color:"#8B5CF6"},
+        {ic:"🎯",val:diasBatiuCal+"d",label:"Meta calórica atingida",sub:"±10% da meta",color:"#F97316"},
+        {ic:"💧",val:mediaAgua+"ml",label:"Média de água/dia",sub:"Meta: "+aguaMeta+"ml",color:"#3B82F6"},
+        {ic:"💊",val:Math.round(adesaoMedia*100)+"%",label:"Adesão suplementos",sub:"média do período",color:"#F59E0B"},
+      ].map(({ic,val,label,sub,color})=>(
+        <div key={label} style={{background:"#1E1E2E",borderRadius:14,padding:14}}>
+          <div style={{fontSize:22}}>{ic}</div>
+          <div style={{color,fontWeight:800,fontSize:20}}>{val}</div>
+          <div style={{color:"#fff",fontSize:12,fontWeight:600}}>{label}</div>
+          <div style={{color:"#666",fontSize:11}}>{sub}</div>
+        </div>
+      ))}
+    </div>
+
+    <Card>
+      <GraficoBarras dados={calPorDia.map(x=>({d:x.d,val:x.cal}))} maxV={maxCal} color={G.red} label="🔥 Calorias consumidas" unit=" kcal" metaV={meta}/>
+    </Card>
+    <Card>
+      <GraficoBarras dados={protPorDia.map(x=>({d:x.d,val:x.p}))} maxV={Math.max(macros.p,...protPorDia.map(x=>x.p),50)} color={G.green} label="💪 Proteína consumida" unit="g" metaV={macros.p}/>
+    </Card>
+    <Card>
+      <GraficoBarras dados={aguaPorDia.map(x=>({d:x.d,val:x.a}))} maxV={Math.max(aguaMeta,...aguaPorDia.map(x=>x.a),500)} color={G.blue} label="💧 Hidratação" unit="ml" metaV={aguaMeta}/>
+    </Card>
+    <Card>
+      <GraficoBarras dados={trPorDia.map(x=>({d:x.d,val:x.n}))} maxV={Math.max(...trPorDia.map(x=>x.n),1)} color={G.purple} label="🏋️ Treinos realizados" unit=""/>
+    </Card>
+
+    <Card>
+      <div style={{fontWeight:700,color:"#fff",marginBottom:12}}>📋 Resumo geral</div>
+      {[["Total de treinos",(user.treinos||[]).length+" sessões","🏋️"],["Kcal queimadas est.",(user.treinos||[]).reduce((s,t)=>s+t.exercicios.reduce((ss,e)=>ss+(parseInt(e.calorias)||0),0),0)+" kcal","🔥"],["Dias registrados na dieta",Object.keys(dieta).length,"🥗"],["Fichas de treino",(user.fichasTreino||[]).length,"📋"],["Fichas de dieta",(user.fichasDieta||[]).length,"🥗"],["Suplementos ativos",(user.suplementos||[]).filter(x=>x.ativo).length,"💊"],["Peso atual",user.peso+" kg","⚖️"],["Meta calórica",meta+" kcal/dia","🎯"]].map(([l,v,ic])=>(
+        <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #2A2A3E"}}><span style={{color:"#aaa"}}>{ic} {l}</span><span style={{color:"#fff",fontWeight:700}}>{v}</span></div>
+      ))}
+    </Card>
+  </div>);
+}
+
+// ── Perfil ────────────────────────────────────────────────────────────────────
+function Perfil({user,saveUser,onLogout}){
+  const [peso,setPeso]=useState(user.peso),[edit,setEdit]=useState(false);
+  const objLabel={perder:"🔥 Perder peso",ganhar:"💪 Ganhar massa",manter:"⚖️ Manter forma",condicionamento:"🏃 Condicionamento"};
+  const atLabel={sedentario:"😴 Sedentário",leve:"🚶 Leve",moderado:"🚴 Moderado",intenso:"🏋️ Intenso"};
+  const imc=(parseFloat(user.peso)/Math.pow(parseFloat(user.altura)/100,2)).toFixed(1);
+  const imcLabel=imc<18.5?"Abaixo do peso":imc<25?"Peso normal":imc<30?"Sobrepeso":"Obesidade";
+  const imcColor=imc<18.5?"#3B82F6":imc<25?"#10B981":imc<30?"#F59E0B":"#EF4444";
+  return(<div>
+    <div style={{fontWeight:800,fontSize:22,color:"#fff",marginBottom:16}}>👤 Perfil</div>
+    <div style={{background:G.main,borderRadius:18,padding:20,marginBottom:16,textAlign:"center"}}>
+      <div style={{fontSize:50}}>👤</div>
+      <div style={{color:"#fff",fontWeight:900,fontSize:24}}>{user.nome}</div>
+      <div style={{color:"rgba(255,255,255,.8)",fontSize:13}}>{objLabel[user.objetivo]}</div>
+      <div style={{display:"flex",justifyContent:"center",gap:20,marginTop:12}}>
+        <div style={{textAlign:"center"}}><div style={{color:"#fff",fontWeight:800,fontSize:20}}>{user.peso}</div><div style={{color:"rgba(255,255,255,.7)",fontSize:11}}>kg</div></div>
+        <div style={{textAlign:"center"}}><div style={{color:"#fff",fontWeight:800,fontSize:20}}>{user.altura}</div><div style={{color:"rgba(255,255,255,.7)",fontSize:11}}>cm</div></div>
+        <div style={{textAlign:"center"}}><div style={{color:imcColor,fontWeight:800,fontSize:20}}>{imc}</div><div style={{color:"rgba(255,255,255,.7)",fontSize:11}}>IMC</div></div>
+      </div>
+      <div style={{marginTop:8,background:"rgba(0,0,0,.2)",borderRadius:99,padding:"4px 12px",display:"inline-block",color:imcColor,fontSize:12,fontWeight:700}}>{imcLabel}</div>
+    </div>
+    <Card>
+      {[["Idade",user.idade+" anos"],["Sexo",user.sexo==="M"?"Masculino":"Feminino"],["Altura",user.altura+" cm"],["Nível",atLabel[user.atividade]],["Alimentação",user.alimentacao],["Dias treino/sem.",user.treino_dias],["Meta calórica",calcMeta(user)+" kcal"],["Proteína diária",calcMacros(user).p+"g"],["Meta água",calcAgua(user)+" ml"]].map(([l,v])=>(
+        <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #2A2A3E"}}><span style={{color:"#aaa"}}>{l}</span><span style={{color:"#fff",fontWeight:600}}>{v}</span></div>
+      ))}
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0"}}>
+        <span style={{color:"#aaa"}}>Peso atual</span>
+        {edit?<div style={{display:"flex",gap:8,alignItems:"center"}}><input type="number" value={peso} onChange={e=>setPeso(e.target.value)} style={{width:70,background:"#2A2A3E",border:"1.5px solid #6C63FF",borderRadius:8,padding:"4px 8px",color:"#fff",fontSize:15}}/><Btn sm onClick={()=>{saveUser({...user,peso});setEdit(false);}} grad={G.green}>✓</Btn></div>
+          :<span style={{color:"#fff",fontWeight:700,cursor:"pointer"}} onClick={()=>setEdit(true)}>{peso} kg ✏️</span>}
+      </div>
+    </Card>
+    <Btn onClick={onLogout} grad={G.red} style={{width:"100%"}}>🚪 Sair da conta</Btn>
+  </div>);
+}
+
+// ── App ───────────────────────────────────────────────────────────────────────
+export default function App(){
+  const [users,setUsers]=useState(()=>{try{return JSON.parse(localStorage.getItem(STORAGE_KEY))||[];}catch{return [];}});
+  const [loggedUser,setLoggedUser]=useState(null);
+  const [page,setPage]=useState("home");
+  const [authView,setAuthView]=useState("login");
+
+  function persist(us){setUsers(us);localStorage.setItem(STORAGE_KEY,JSON.stringify(us));}
+  function saveUser(u){persist(users.map(x=>x.id===u.id?u:x));setLoggedUser(u);}
+  function onLogin(u){setLoggedUser(u);setPage("home");}
+  function onLogout(){setLoggedUser(null);setPage("home");setAuthView("login");}
+  function onCreate(u){persist([...users,u]);setLoggedUser(u);setPage("home");}
+
+  if(!loggedUser){
+    if(authView==="onboarding")return <OnboardingPage existingNames={users.map(u=>u.nome.toLowerCase())} onDone={onCreate}/>;
+    return <LoginPage users={users} onLogin={onLogin} onCreate={()=>setAuthView("onboarding")}/>;
+  }
+
+  const tabs=[{id:"home",l:"Home",i:"🏠"},{id:"treinos",l:"Treinos",i:"🏋️"},{id:"dieta",l:"Dieta",i:"🥗"},{id:"saude",l:"Saúde",i:"💊"},{id:"progresso",l:"Progresso",i:"📈"},{id:"perfil",l:"Perfil",i:"👤"}];
+
+  return(<div style={{background:"#12121F",minHeight:"100vh",fontFamily:"'Segoe UI', sans-serif",color:"#fff",paddingBottom:80}}>
+    <div style={{maxWidth:480,margin:"0 auto",padding:"16px 16px 0"}}>
+      {page==="home"&&<Home user={loggedUser} saveUser={saveUser}/>}
+      {page==="treinos"&&<Treinos user={loggedUser} saveUser={saveUser}/>}
+      {page==="dieta"&&<Dieta user={loggedUser} saveUser={saveUser}/>}
+      {page==="saude"&&<SaudePage user={loggedUser} saveUser={saveUser}/>}
+      {page==="progresso"&&<Progresso user={loggedUser}/>}
+      {page==="perfil"&&<Perfil user={loggedUser} saveUser={saveUser} onLogout={onLogout}/>}
+    </div>
+    <div style={{position:"fixed",bottom:0,left:0,right:0,background:"#1A1A2E",borderTop:"1.5px solid #2A2A3E",display:"flex",justifyContent:"space-around",padding:"8px 0",zIndex:100}}>
+      {tabs.map(t=>(
+        <button key={t.id} onClick={()=>setPage(t.id)} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:2,padding:"4px 6px"}}>
+          <span style={{fontSize:20}}>{t.i}</span>
+          <span style={{fontSize:10,color:page===t.id?"#6C63FF":"#666",fontWeight:page===t.id?700:400}}>{t.l}</span>
+        </button>
+      ))}
+    </div>
+  </div>);
+}
